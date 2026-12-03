@@ -144,7 +144,7 @@ async function startWhatsApp() {
           const response = await fetch(`${STORE_URL}/api/webhooks/whatsapp`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            signal: AbortSignal.timeout(15000),
+            signal: AbortSignal.timeout(25000),
             body: JSON.stringify({
               from: senderPhone,
               text,
@@ -152,16 +152,24 @@ async function startWhatsApp() {
             }),
           });
 
-          const data = await response.json();
+          const data = await response.json().catch(() => ({}));
           await sock.sendPresenceUpdate('paused', remoteJid);
 
-          if (data?.reply) {
+          if (response.ok && data?.reply) {
             await sock.sendMessage(remoteJid, { text: data.reply });
             lastMessagesCount += 1;
             console.log(`✅ تم الرد على ${senderPhone}`);
+          } else {
+            console.error('❌ رد غير صالح من المتجر:', response.status, data);
+            await sock.sendMessage(remoteJid, {
+              text: '⚠️ عذراً، حدث تأخير مؤقت في المتجر. يرجى إعادة إرسال رسالتك بعد لحظة.',
+            });
           }
         } catch (err) {
           console.error('❌ خطأ أثناء معالجة الرسالة:', err.message);
+          try {
+            await sock.sendPresenceUpdate('paused', remoteJid);
+          } catch {}
         }
       }
     });
