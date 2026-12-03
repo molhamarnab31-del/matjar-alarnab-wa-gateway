@@ -185,6 +185,43 @@ app.get('/health', (_req, res) => {
   });
 });
 
+function normalizePhoneDigits(rawPhone) {
+  let digits = String(rawPhone || '').replace(/\D/g, '');
+  if (!digits) return '';
+  if (digits.startsWith('00')) digits = digits.slice(2);
+  if (digits.startsWith('09') && digits.length === 10) return '963' + digits.slice(1);
+  if (digits.startsWith('9') && digits.length === 9) return '963' + digits;
+  if (digits.startsWith('05') && digits.length === 10) return '971' + digits.slice(1);
+  return digits;
+}
+
+app.post('/send-invoice', async (req, res) => {
+  const secret = req.headers['x-gateway-secret'] || req.body?.secret || '';
+  if (secret !== RESET_SECRET) {
+    return res.status(403).json({ ok: false, reason: 'unauthorized' });
+  }
+  if (!sock || connectionStatus !== 'open') {
+    return res.status(503).json({ ok: false, reason: 'whatsapp_not_connected' });
+  }
+
+  const digits = normalizePhoneDigits(req.body?.phone);
+  const message = String(req.body?.message || '').trim();
+  if (!digits || !message) {
+    return res.status(400).json({ ok: false, reason: 'missing_phone_or_message' });
+  }
+
+  try {
+    const jid = `${digits}@s.whatsapp.net`;
+    await sock.sendMessage(jid, { text: message });
+    lastMessagesCount += 1;
+    console.log(`🧾 تم إرسال فاتورة إلى ${digits}`);
+    res.json({ ok: true, to: digits });
+  } catch (err) {
+    console.error('❌ فشل إرسال الفاتورة:', err.message);
+    res.status(500).json({ ok: false, reason: err.message });
+  }
+});
+
 app.get('/reset', async (req, res) => {
   if (req.query.secret !== RESET_SECRET) {
     return res.status(403).send('رمز إعادة الضبط غير صحيح');
