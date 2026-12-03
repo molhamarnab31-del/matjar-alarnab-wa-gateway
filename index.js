@@ -39,6 +39,13 @@ function extractMessageText(msg) {
     return m.buttonsResponseMessage.selectedDisplayText;
   }
   if (m.listResponseMessage?.title) return m.listResponseMessage.title;
+
+  const loc = m.locationMessage || m.liveLocationMessage;
+  if (loc && loc.degreesLatitude != null && loc.degreesLongitude != null) {
+    const mapUrl = `https://maps.google.com/?q=${loc.degreesLatitude},${loc.degreesLongitude}`;
+    const extra = [loc.name, loc.address].filter(Boolean).join(' - ');
+    return extra ? `${mapUrl} (${extra})` : mapUrl;
+  }
   return '';
 }
 
