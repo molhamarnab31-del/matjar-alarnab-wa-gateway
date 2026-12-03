@@ -29,8 +29,20 @@ let connectionStatus = 'starting'; // starting | qr | open | closed
 let authControl = null;
 let lastMessagesCount = 0;
 
+function unwrapMessage(raw) {
+  let m = raw;
+  for (let i = 0; i < 4 && m; i++) {
+    if (m.ephemeralMessage?.message) m = m.ephemeralMessage.message;
+    else if (m.viewOnceMessage?.message) m = m.viewOnceMessage.message;
+    else if (m.viewOnceMessageV2?.message) m = m.viewOnceMessageV2.message;
+    else if (m.deviceSentMessage?.message) m = m.deviceSentMessage.message;
+    else break;
+  }
+  return m;
+}
+
 function extractMessageText(msg) {
-  const m = msg?.message;
+  const m = unwrapMessage(msg?.message);
   if (!m) return '';
   if (m.conversation) return m.conversation;
   if (m.extendedTextMessage?.text) return m.extendedTextMessage.text;
