@@ -29,6 +29,62 @@ let connectionStatus = 'starting'; // starting | qr | open | closed
 let authControl = null;
 let lastMessagesCount = 0;
 
+// ---------- Status reporting & owner alerts ----------
+const SELF_URL = (
+  process.env.KEEPALIVE_URL || process.env.RENDER_EXTERNAL_URL || ''
+).replace(/\/+$/, '');
+const DISCONNECT_ALERT_DELAY_MS = 3 * 60 * 1000;
+let outageAlertSent = false;
+let disconnectTimer = null;
+
+async function reportStatus(status, alert = false) {
+  try {
+    const res = await fetch(`${STORE_URL}/api/webhooks/gateway-status`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-gateway-secret': RESET_SECRET,
+      },
+      signal: AbortSignal.timeout(15000),
+      body: JSON.stringify({ status, alert, gateway_url: SELF_URL }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (alert) {
+      console.log(
+        data?.alerted
+          ? `🔔 تم إرسال تنبيه للمالك (${status})`
+          : `ℹ️ لم يُرسل تنبيه المالك (${status}) — اربط تيليجرام بالأمر /owner`
+      );
+    }
+  } catch (err) {
+    console.warn('⚠️ تعذر إبلاغ المتجر بحالة البوابة:', err.message);
+  }
+}
+
+function alertOutage(status) {
+  if (outageAlertSent) return;
+  outageAlertSent = true;
+  reportStatus(status, true);
+}
+
+function onConnected() {
+  if (disconnectTimer) {
+    clearTimeout(disconnectTimer);
+    disconnectTimer = null;
+  }
+  // Tell the owner it recovered only if we previously alerted about an outage
+  reportStatus('open', outageAlertSent);
+  outageAlertSent = false;
+}
+
+function onTemporaryDisconnect() {
+  if (disconnectTimer || outageAlertSent) return;
+  disconnectTimer = setTimeout(() => {
+    disconnectTimer = null;
+    if (connectionStatus !== 'open') alertOutage('closed');
+  }, DISCONNECT_ALERT_DELAY_MS);
+}
+
 function unwrapMessage(raw) {
   let m = raw;
   for (let i = 0; i < 4 && m; i++) {
@@ -105,12 +161,14 @@ async function startWhatsApp() {
         qrCodeDataUrl = await QRCode.toDataURL(qr, { width: 320, margin: 2 });
         console.log('\n📱 تم توليد رمز QR — افتح صفحة البوابة في المتصفح أو امسحه أدناه:\n');
         qrcodeTerminal.generate(qr, { small: true });
+        alertOutage('qr');
       }
 
       if (connection === 'open') {
         connectionStatus = 'open';
         qrCodeDataUrl = null;
         console.log(`\n✅ تم ربط واتساب بنجاح! متصل بالمتجر: ${STORE_URL}\n`);
+        onConnected();
       }
 
       if (connection === 'close') {
@@ -120,10 +178,13 @@ async function startWhatsApp() {
 
         if (shouldReconnect) {
           console.log('⚠️ انقطع الاتصال مؤقتاً، إعادة الاتصال خلال 3 ثوانٍ...');
+          onTemporaryDisconnect();
           setTimeout(() => startWhatsApp(), 3000);
         } else {
           console.log('❌ تم تسجيل الخروج من واتساب. افتح /reset لإعادة المسح.');
           qrCodeDataUrl = null;
+          connectionStatus = 'logged_out';
+          alertOutage('logged_out');
         }
       }
     });
@@ -319,4 +380,20 @@ app.get('/', (_req, res) => {
 app.listen(PORT, () => {
   console.log(`🐰 بوابة متجر الأرنب للواتساب تعمل على المنفذ ${PORT}`);
   startWhatsApp();
+
+  // Keep-alive: Render free instances sleep after ~15 min without inbound traffic,
+  // which disconnects WhatsApp. Ping our own public URL every 10 minutes.
+  if (SELF_URL) {
+    console.log(`⏰ تفعيل الإبقاء على قيد التشغيل عبر ${SELF_URL}/health كل 10 دقائق`);
+    setInterval(() => {
+      fetch(`${SELF_URL}/health`, { signal: AbortSignal.timeout(15000) }).catch(
+        (err) => console.warn('⚠️ keep-alive ping failed:', err.message)
+      );
+    }, 10 * 60 * 1000);
+  }
+
+  // Heartbeat: refresh the status shown in the store admin every 30 minutes
+  setInterval(() => {
+    if (connectionStatus === 'open') reportStatus('open', false);
+  }, 30 * 60 * 1000);
 });
